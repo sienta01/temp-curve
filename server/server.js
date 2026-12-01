@@ -78,7 +78,7 @@ function cleanPatient(p) {
   for (const f of ['nama', 'ruangan', 'rm']) if (typeof p[f] !== 'string' || p[f].length > 200) fail(f);
   if (typeof p.start !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(p.start)) fail('start');
   if (!Number.isInteger(p.dayCount) || p.dayCount < 1 || p.dayCount > 100000) fail('dayCount');
-  if (p.step !== 180 && p.step !== 60) fail('step');
+  if (!['ward', 180, 60].includes(p.step)) fail('step');
   if (!Array.isArray(p.extra) || p.extra.length > 1440 || p.extra.some((t) => !/^\d{2}:\d{2}$/.test(t))) fail('extra');
   if (!p.readings || typeof p.readings !== 'object' || Array.isArray(p.readings)) fail('readings');
   const readings = Object.entries(p.readings);

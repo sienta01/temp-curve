@@ -88,7 +88,7 @@
     const p = patient();
     setValue($('start'), p.start);
     $('step').value = String(p.step);
-    $('per-row').value = String(prefs().perRow[p.step]);
+    $('per-row').value = String(prefs().perRow[Model.chartStep(p.step)]);
     $('undo').disabled = !undoStack.length;
     $('redo').disabled = !redoStack.length;
     const full = p.dayCount >= Model.MAX_DAYS;
@@ -128,7 +128,7 @@
   }
 
   function chartOptions() {
-    const { step } = patient();
+    const step = Model.chartStep(patient().step);
     return { step, perRow: prefs().perRow[step], showValues: prefs().showValues };
   }
 
@@ -261,7 +261,7 @@
 
   $('undo').addEventListener('click', undo);
   $('redo').addEventListener('click', redo);
-  $('step').addEventListener('change', () => write((p) => Model.setStep(p, Number($('step').value))));
+  $('step').addEventListener('change', () => write((p) => Model.setStep(p, Model.STEPS.find((s) => String(s) === $('step').value))));
   $('time-clean').addEventListener('click', () => write(Model.removeEmptyTimes));
   $('day-before').addEventListener('click', () => write(Model.addDayBefore));
   $('day-after').addEventListener('click', () => {
@@ -328,7 +328,7 @@
   // ---- export -------------------------------------------------------------
 
   $('per-row').addEventListener('change', () => {
-    prefs().perRow[patient().step] = Number($('per-row').value);
+    prefs().perRow[Model.chartStep(patient().step)] = Number($('per-row').value);
     Store.savePrefs();
     renderChart();
   });
