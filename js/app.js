@@ -13,30 +13,36 @@
 
   // ---- changes ------------------------------------------------------------
 
-  const snapshot = ({ start, dayCount, step, extra, readings }) =>
-    JSON.stringify({ start, dayCount, step, extra, readings });
+  // The table and the daily scores. A restore from a backup also takes back the patient
+  // details, so that it can be undone as a whole.
+  const TABLE = ['start', 'dayCount', 'step', 'extra', 'readings', 'pelod', 'candida'];
+  const RECORD = ['nama', 'ruangan', 'rm', 'lahir', ...TABLE];
+  const snapshot = (p, keys) => JSON.stringify(Object.fromEntries(keys.map((k) => [k, p[k]])));
 
-  // Every change to the table goes through here, so every change can be undone.
-  function write(mutate) {
+  // Every change to the table and the daily scores goes through here, so every change can
+  // be undone.
+  function write(mutate, keys = TABLE) {
     const p = patient();
-    const before = snapshot(p);
+    const before = snapshot(p, keys);
     mutate(p);
-    if (snapshot(p) === before) return;
+    if (snapshot(p, keys) === before) return;
     undoStack.push(before);
     if (undoStack.length > 200) undoStack.shift();
     redoStack = [];
     Store.changed(p);
-    renderTable();
+    if (keys === TABLE) renderTable();
+    else renderAll();
   }
 
   function restoreFrom(from, to) {
     grid.commit();
     if (!from.length) return;
     const p = patient();
-    to.push(snapshot(p));
-    Object.assign(p, JSON.parse(from.pop()));
+    const state = JSON.parse(from.pop());
+    to.push(snapshot(p, Object.keys(state)));
+    Object.assign(p, state);
     Store.changed(p);
-    renderTable();
+    renderAll();
   }
   const undo = () => restoreFrom(undoStack, redoStack);
   const redo = () => restoreFrom(redoStack, undoStack);
@@ -70,6 +76,23 @@
     },
   });
 
+  const pelod = createScoreTable({
+    root: $('pelod'),
+    notice: $('pelod-notice'),
+    reference: $('pelod-reference'),
+    def: Pelod,
+    read: patient,
+    write,
+  });
+
+  const candida = createScoreTable({
+    root: $('candida'),
+    notice: $('candida-notice'),
+    def: Candida,
+    read: patient,
+    write,
+  });
+
   function setValue(input, value) {
     if (input.value !== value) input.value = value; // leaves the caret alone while typing
   }
@@ -79,6 +102,7 @@
     setValue($('nama'), p.nama);
     setValue($('ruangan'), p.ruangan);
     setValue($('rm'), p.rm);
+    setValue($('lahir'), p.lahir);
     $('show-values').checked = prefs().showValues;
     renderPicker();
     renderTable();
@@ -99,6 +123,8 @@
     $('time-clean').disabled = !Model.emptyExtras(p).length;
     grid.refresh();
     renderChart();
+    pelod.refresh();
+    candida.refresh();
   }
 
   function patientLabel(p) {
@@ -221,9 +247,19 @@
     });
   }
 
+  // The age limits of PELOD-2 follow the date of birth.
+  $('lahir').addEventListener('change', () => {
+    const value = $('lahir').value;
+    const p = patient();
+    if (value && !Model.isDate(value)) return;
+    p.lahir = value;
+    Store.changed(p);
+    pelod.refresh();
+  });
+
   $('start').addEventListener('change', () => {
     const value = $('start').value;
-    if (Model.isDate(value)) write((p) => Model.shiftDates(p, value));
+    if (Model.isDate(value)) write((p) => Model.setStart(p, value));
     $('start').value = patient().start;
   });
 
@@ -270,14 +306,16 @@
     grid.selectKey(Model.keyAt(Model.addDays(p.start, p.dayCount - 1), Model.sheet(p).times[0]));
   });
 
-  // Deleting a day takes its readings along, so say so when there were any.
+  // Deleting a day takes its readings and scores along, so say so when there were any.
   function removeDay(remove, date) {
     grid.commit();
     const p = patient();
     const before = Object.keys(p.readings).length;
+    const scores = Object.values(Model.DAILY).filter((def) => p[def.STORE][date]).map((def) => `data ${def.TITLE}`);
     write(remove);
     const gone = before - Object.keys(p.readings).length;
-    if (gone) toast(`${Model.formatDate(date, 'row')} dihapus bersama ${gone} data suhu. Klik Urungkan untuk mengembalikan.`);
+    const what = [gone && `${gone} data suhu`, ...scores].filter(Boolean);
+    if (what.length) toast(`${Model.formatDate(date, 'row')} dihapus bersama ${what.join(' dan ')}. Klik Urungkan untuk mengembalikan.`);
   }
   $('day-remove-first').addEventListener('click', () => removeDay(Model.removeFirstDay, patient().start));
   $('day-remove').addEventListener('click', () => {
@@ -412,11 +450,18 @@
 
   // ---- backup ---------------------------------------------------------------
 
+  function saveBackup(suffix = '') {
+    const data = { app: 'temp-curve', version: 2, patients: Store.patients };
+    const name = `kurva-suhu_cadangan_${Model.currentWardDay()}${suffix}.json`;
+    download(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }), name);
+  }
+
   $('backup').addEventListener('click', () => {
     grid.commit();
-    const data = { app: 'temp-curve', version: 2, patients: Store.patients };
-    download(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }), `kurva-suhu_cadangan_${Model.currentWardDay()}.json`);
+    saveBackup();
   });
+
+  let restoring = null; // the patients of the backup in the restore dialog
 
   $('restore').addEventListener('click', () => $('restore-file').click());
   $('restore-file').addEventListener('change', async () => {
@@ -430,13 +475,326 @@
       // handled below
     }
     if (data?.app !== 'temp-curve' || !Array.isArray(data.patients)) return toast('Berkas ini bukan cadangan Kurva Suhu.');
+    grid.commit();
+    restoring = data.patients.map(Model.cleanPatient).filter((p) => p.nama || p.ruangan || p.rm || hasData(p));
+    if (!restoring.length) return toast('Cadangan ini tidak berisi data pasien.');
+    const active = restoring.some((p) => p.id === prefs().activeId) ? prefs().activeId : null;
+    $('restore-patient').replaceChildren(
+      ...restoring.sort(Model.byRoom).map((p) => {
+        const label = patientLabel(p) + (Store.find(p.id) ? '' : ' (tidak ada sekarang)');
+        return new Option(label, p.id, false, p.id === active);
+      })
+    );
+    picks = new Map();
+    $('restore-name').textContent = file.name;
+    $('resolve-file').textContent = `Cadangan: ${file.name}`;
+    $('restore-fill').checked = true;
+    previewRestore();
+    $('restore-dialog').returnValue = '';
+    $('restore-dialog').showModal();
+  });
+
+  function previewRestore() {
+    const replace = $('restore-replace').checked;
+    const all = $('restore-all').checked;
+    $('restore-patient').disabled = !replace;
+    $('restore-choose').disabled = !all;
+    let text = '';
+    let nothing = false;
+    if (replace) {
+      const from = restoring.find((p) => p.id === $('restore-patient').value);
+      const now = Store.find(from.id);
+      const changes = now ? differences(now, from) : null;
+      nothing = Boolean(now && !changes.length);
+      text = !now
+        ? 'Pasien ini tidak ada sekarang dan akan ditambahkan.'
+        : changes.length
+          ? `Yang berubah: ${changes.join(', ')}. Bisa dibatalkan dengan Urungkan.`
+          : 'Data pasien ini sama dengan isi cadangan.';
+    } else if (all) {
+      const pairs = pairsOf(restoring);
+      const n = (kind, pick) => pairs.filter((pair) => pair.kind === kind && pair.pick === pick).length;
+      const kept = n('changed', 'now');
+      const what = [
+        n('changed', 'backup') && `${n('changed', 'backup')} pasien diganti`,
+        n('backup', 'backup') && `${n('backup', 'backup')} ditambahkan`,
+        n('now', 'none') && `${n('now', 'none')} dihapus`,
+      ].filter(Boolean);
+      nothing = !what.length;
+      text = pairs.every((pair) => pair.kind === 'same')
+        ? 'Semua pasien sama dengan isi cadangan.'
+        : nothing
+          ? 'Dengan pilihan ini tidak ada yang berubah.'
+          : `${what.join(', ')}${kept ? `, ${kept} tetap seperti sekarang` : ''}. ` +
+            'Urungkan tidak bisa membatalkan ini, jadi data sekarang diunduh dulu sebagai cadangan.';
+    }
+    $('restore-ok').disabled = nothing;
+    $('restore-summary').textContent = text;
+  }
+
+  $('restore-form').addEventListener('change', previewRestore);
+
+  $('restore-dialog').addEventListener('close', () => {
+    const backup = restoring;
+    restoring = null;
+    if ($('restore-dialog').returnValue !== 'yes') return;
+    if ($('restore-replace').checked) replacePatient(backup.find((p) => p.id === $('restore-patient').value));
+    else if ($('restore-all').checked) restoreAll(backup);
+    else fillAll(backup);
+  });
+
+  // ---- restore: choosing patients --------------------------------------------
+  // Every patient lined up as it is now and as it is in the backup. `picks` holds the side
+  // chosen for a patient, by id: 'now', 'backup', or 'none' for neither. Unpicked, the
+  // backup is used, and patients the backup does not have are kept.
+
+  let picks = new Map();
+  const DEFAULT_PICK = { changed: 'backup', now: 'now', backup: 'backup' };
+
+  // kind: 'same', 'changed', 'now' (only now) or 'backup' (only in the backup).
+  function pairsOf(backup) {
+    const ids = new Set([...Store.patients, ...backup].map((p) => p.id));
+    return [...ids]
+      .map((id) => {
+        const now = Store.find(id);
+        const from = backup.find((p) => p.id === id);
+        const changes = now && from ? differences(now, from) : [];
+        const kind = !from ? 'now' : !now ? 'backup' : changes.length ? 'changed' : 'same';
+        return { id, now, backup: from, kind, changes, pick: kind === 'same' ? 'same' : picks.get(id) ?? DEFAULT_PICK[kind] };
+      })
+      .sort((a, b) => Model.byRoom(a.now ?? a.backup, b.now ?? b.backup));
+  }
+
+  // Kembali or Escape leaves the picks as they were when the list was opened.
+  let picksBefore = null;
+  $('restore-choose').addEventListener('click', () => {
+    picksBefore = new Map(picks);
+    renderResolver();
+    $('resolve-dialog').returnValue = '';
+    $('resolve-dialog').showModal();
+  });
+  $('resolve-dialog').addEventListener('close', () => {
+    if ($('resolve-dialog').returnValue !== 'done') picks = picksBefore;
+    previewRestore();
+  });
+
+  function renderResolver() {
+    const pairs = pairsOf(restoring);
+    const differ = pairs.filter((pair) => pair.kind !== 'same').length;
+    $('resolve-count').textContent = `${differ} berbeda, ${pairs.length - differ} sama`;
+    $('resolve-list').replaceChildren(...pairs.map(pairRow));
+  }
+
+  function pairRow(pair) {
+    const row = document.createElement('div');
+    row.className = `pair ${pair.kind}`;
+    Object.assign(row.dataset, { id: pair.id, kind: pair.kind, pick: pair.pick });
+    row.append(sideOf(pair, 'now'), sideOf(pair, 'backup'));
+    if (pair.kind === 'changed') row.append(diffOf(pair));
+    showPick(row);
+    return row;
+  }
+
+  function sideOf(pair, which) {
+    const p = pair[which];
+    const side = document.createElement(p ? 'label' : 'div');
+    side.className = `side ${which}${p ? '' : ' empty'}`;
+    if (!p) {
+      side.textContent = which === 'now' ? 'Tidak ada sekarang' : 'Tidak ada di cadangan';
+      return side;
+    }
+    const input = document.createElement('input');
+    input.type = pair.kind === 'changed' ? 'radio' : 'checkbox';
+    input.name = `pick-${pair.id}`;
+    input.value = which;
+    input.checked = pair.kind === 'same' || pair.pick === which;
+    input.disabled = pair.kind === 'same';
+    const name = document.createElement('b');
+    name.textContent = patientLabel(p);
+    const text = document.createElement('span');
+    text.append(name, document.createElement('small'));
+    side.append(input, text);
+    return side;
+  }
+
+  // The line under each side saying what will happen to it.
+  function showPick(row) {
+    const { kind, pick } = row.dataset;
+    const [left, right] = {
+      same: ['Sama', 'Sama'],
+      changed: pick === 'now' ? ['Dipakai', 'Tidak dipakai'] : ['Tidak dipakai', 'Dipakai'],
+      now: [pick === 'now' ? 'Tetap disimpan' : 'Dihapus', ''],
+      backup: ['', pick === 'backup' ? 'Ditambahkan' : 'Tidak ditambahkan'],
+    }[kind];
+    const say = (which, text) => {
+      const small = row.querySelector(`.side.${which} small`);
+      if (small) small.textContent = text;
+    };
+    say('now', left);
+    say('backup', right);
+  }
+
+  $('resolve-list').addEventListener('change', (e) => {
+    const row = e.target.closest('.pair');
+    const pick = e.target.checked ? e.target.value : 'none';
+    picks.set(row.dataset.id, pick);
+    row.dataset.pick = pick;
+    showPick(row);
+  });
+
+  // Take one side for every patient that differs.
+  function pickAll(which) {
+    for (const pair of pairsOf(restoring)) if (pair.kind !== 'same') picks.set(pair.id, pair[which] ? which : 'none');
+    renderResolver();
+  }
+  $('resolve-now').addEventListener('click', () => pickAll('now'));
+  $('resolve-backup').addEventListener('click', () => pickAll('backup'));
+
+  const MAX_LINES = 60;
+
+  function diffOf(pair) {
+    const details = document.createElement('details');
+    details.className = 'diff';
+    details.open = true;
+    const summary = document.createElement('summary');
+    summary.textContent = `Berbeda: ${pair.changes.join(', ')}`;
+    const lines = document.createElement('div');
+    lines.className = 'lines';
+    const all = diffLines(pair.now, pair.backup);
+    for (const line of all.slice(0, MAX_LINES)) lines.append(diffCell('now', line), diffCell('backup', line));
+    if (all.length > MAX_LINES) {
+      const more = document.createElement('p');
+      more.className = 'more';
+      more.textContent = `… dan ${all.length - MAX_LINES} perbedaan lainnya`;
+      lines.append(more);
+    }
+    details.append(summary, lines);
+    return details;
+  }
+
+  function diffCell(which, line) {
+    const cell = document.createElement('div');
+    cell.className = `cell ${which}`;
+    const label = document.createElement('span');
+    label.textContent = line.label;
+    const value = document.createElement('b');
+    value.textContent = line[which] || '—';
+    cell.append(label, value);
+    return cell;
+  }
+
+  const stepLabel = (step) => [...$('step').options].find((o) => o.value === String(step))?.textContent ?? String(step);
+  const scoreText = (def, field, raw) => (def.FIELDS[field]?.kind === 'check' ? 'ya' : def.display(field, raw) || raw);
+
+  // Every value that differs between two versions of a patient, one line each.
+  function diffLines(a, b) {
+    const out = [];
+    const line = (label, x, y, show = (v) => v) => {
+      if ((x ?? '') !== (y ?? '')) out.push({ label, now: x ? show(x) : '', backup: y ? show(y) : '' });
+    };
+    const day = (date) => Model.formatDate(date, 'day');
+    line('Nama', a.nama, b.nama);
+    line('Ruangan', a.ruangan, b.ruangan);
+    line('No RM', a.rm, b.rm);
+    line('Tanggal lahir', a.lahir, b.lahir, day);
+    line('Tanggal mulai', a.start, b.start, day);
+    line('Jumlah hari', String(a.dayCount), String(b.dayCount));
+    line('Kolom', String(a.step), String(b.step), stepLabel);
+    line('Jam tambahan', a.extra.join(', '), b.extra.join(', '));
+    for (const key of [...new Set([...Object.keys(a.readings), ...Object.keys(b.readings)])].sort()) {
+      line(`Suhu ${when(key, 'row')}`, a.readings[key], b.readings[key], Model.display);
+    }
+    for (const def of Object.values(Model.DAILY)) {
+      const [x, y] = [a[def.STORE], b[def.STORE]];
+      for (const date of [...new Set([...Object.keys(x), ...Object.keys(y)])].sort()) {
+        for (const field of def.STORED) {
+          const label = `${def.TITLE} ${Model.formatDate(date, 'row')} · ${def.FIELDS[field]?.label ?? field}`;
+          line(label, x[date]?.[field], y[date]?.[field], (v) => scoreText(def, field, v));
+        }
+      }
+    }
+    return out;
+  }
+
+  // What replacing `now` with `from` would change, in words.
+  function differences(now, from) {
+    const out = [];
+    const details = { nama: 'nama', ruangan: 'ruangan', rm: 'no RM', lahir: 'tanggal lahir' };
+    for (const [f, label] of Object.entries(details)) if (now[f] !== from[f]) out.push(label);
+    if (snapshot(now, ['start', 'dayCount', 'step', 'extra']) !== snapshot(from, ['start', 'dayCount', 'step', 'extra'])) {
+      out.push('tanggal dan kolom tabel');
+    }
+    const count = (a, b) => new Set([...Object.keys(a), ...Object.keys(b)].filter((k) => a[k] !== b[k])).size;
+    const readings = count(now.readings, from.readings);
+    if (readings) out.push(`${readings} data suhu`);
+    for (const def of Object.values(Model.DAILY)) {
+      let n = 0;
+      for (const date of new Set([...Object.keys(now[def.STORE]), ...Object.keys(from[def.STORE])])) {
+        n += count(now[def.STORE][date] ?? {}, from[def.STORE][date] ?? {});
+      }
+      if (n) out.push(`${n} nilai ${def.TITLE}`);
+    }
+    return out;
+  }
+
+  // One patient back the way the backup has it, values changed since included.
+  function replacePatient(from) {
+    if (!Store.find(from.id)) {
+      Store.add(from);
+      Store.changed(from);
+      openPatient(from.id);
+      return toast(`${patientLabel(from)} ditambahkan dari cadangan.`);
+    }
+    if (prefs().activeId !== from.id) openPatient(from.id);
+    write((p) => { for (const k of RECORD) p[k] = from[k]; }, RECORD);
+    toast(`${patientLabel(from)} dikembalikan ke isi cadangan. Klik Urungkan untuk membatalkan.`);
+  }
+
+  // Every patient as picked: the backup's version, the current one, or neither. Too much
+  // for Urungkan, so the data as it is now is downloaded first.
+  async function restoreAll(backup) {
+    const pairs = pairsOf(backup);
+    saveBackup('_sebelum-pulihkan');
+    let replaced = 0;
+    let added = 0;
+    let removed = 0;
+    let kept = 0;
+    for (const { kind, pick, now, backup: from } of pairs) {
+      if (pick !== 'backup') continue;
+      if (kind === 'backup') {
+        Store.add(from);
+        Store.changed(from);
+        added++;
+      } else if (kind === 'changed') {
+        for (const k of RECORD) now[k] = from[k];
+        Store.changed(now);
+        replaced++;
+      }
+    }
+    for (const { kind, pick, id } of pairs) {
+      if (kind !== 'now' || pick !== 'none') continue;
+      try {
+        if (!Store.find(id) || (await Store.remove(id))) removed++;
+        else kept++; // changed on another device meanwhile
+      } catch (err) {
+        console.error(err);
+        kept++;
+      }
+    }
+    openPatient(prefs().activeId);
+    const failed = kept ? ` ${kept} pasien gagal dihapus; periksa lalu hapus sendiri.` : '';
+    toast(`${replaced} pasien dikembalikan, ${added} ditambahkan, ${removed} dihapus. Data sebelumnya sudah diunduh.${failed}`);
+  }
+
+  // Every patient: add what is missing, never overwrite.
+  function fillAll(patients) {
     let added = 0;
     let filled = 0;
     let last = null;
-    for (const incoming of data.patients.map(Model.cleanPatient)) {
+    for (const incoming of patients) {
       const p = Store.find(incoming.id);
       if (p) filled += fillGaps(p, incoming);
-      else if (incoming.nama || incoming.ruangan || incoming.rm || Object.keys(incoming.readings).length) {
+      else {
         Store.add(incoming);
         Store.changed(incoming);
         last = incoming.id;
@@ -445,16 +803,23 @@
     }
     openPatient(last ?? prefs().activeId);
     toast(`${added} pasien ditambahkan, ${filled} data suhu dilengkapi. Data yang sudah ada tidak diubah.`);
-  });
+  }
+
+  const hasData = (p) => [p.readings, ...Object.keys(Model.DAILY).map((store) => p[store])].some((o) => Object.keys(o).length);
 
   // Add what is missing from a backup; never overwrite.
   function fillGaps(p, from) {
     let n = 0;
-    for (const f of ['nama', 'ruangan', 'rm']) p[f] ||= from[f];
+    for (const f of ['nama', 'ruangan', 'rm', 'lahir']) p[f] ||= from[f];
     for (const [key, raw] of Object.entries(from.readings)) {
       if (p.readings[key] !== undefined) continue;
       Model.put(p, key, raw);
       n++;
+    }
+    for (const store of Object.keys(Model.DAILY)) {
+      for (const [date, day] of Object.entries(from[store])) {
+        for (const [field, raw] of Object.entries(day)) if (p[store][date]?.[field] === undefined) Model.putDaily(p, store, date, field, raw);
+      }
     }
     Model.normalise(p);
     Store.changed(p);

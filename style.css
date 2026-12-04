@@ -74,7 +74,7 @@ main {
   margin: 0 auto;
   padding: 20px 24px 40px;
 }
-.result { grid-column: 1 / -1; }
+.result, .score { grid-column: 1 / -1; }
 
 .head {
   display: flex;
@@ -223,6 +223,98 @@ kbd {
 .hit { cursor: pointer; }
 .cursor { fill: rgb(23 70 180 / 0.08); pointer-events: none; }
 
+/* ---- daily scores: PELOD-2, Candida score ---- */
+.score .warning { white-space: pre-line; }
+.score-scroll { overflow-x: auto; width: fit-content; max-width: 100%; border: 1px solid var(--rule); background: var(--paper); }
+.score table {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+.score th, .score td {
+  height: 32px;
+  padding: 0 8px;
+  border-right: 1px solid var(--grid);
+  border-bottom: 1px solid var(--grid);
+  white-space: nowrap;
+}
+.score tr > :last-child { border-right: 0; }
+.score th { font-weight: normal; text-align: left; }
+.score th small { display: block; font-size: 10px; line-height: 1.2; color: var(--muted); }
+.score thead th {
+  height: 40px;
+  font-size: 12px;
+  text-align: center;
+  line-height: 1.25;
+  border-bottom-color: var(--rule);
+}
+.days tbody th, .days tfoot th, .days .corner {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  min-width: 170px;
+  background: var(--paper);
+  border-right-color: var(--rule);
+  text-align: left;
+  line-height: 1.2;
+}
+.days .corner { color: var(--muted); }
+.score tr.group > * { height: 24px; background: #f7f8f2; font-size: 11px; font-weight: bold; letter-spacing: 0.02em; }
+.days td { min-width: 104px; padding: 0 6px 0 2px; }
+
+.score .cell { display: flex; align-items: center; gap: 4px; height: 100%; }
+.score label.cell { justify-content: flex-end; cursor: pointer; }
+.score input[type="text"] {
+  flex: 1 1 auto;
+  width: 60px; /* otherwise the input's default size widens every column */
+  min-width: 0;
+  height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  text-align: right;
+  font-size: 14px;
+}
+.score input[type="text"]:focus { outline: 2px solid var(--blue); outline-offset: -1px; background: var(--paper); }
+.score input[type="text"].bad { color: var(--red); background: #fdeeed; text-decoration: line-through; }
+.score input[type="checkbox"] { width: 18px; height: 18px; margin: 0 4px 0 0; accent-color: var(--red); cursor: pointer; }
+.score output { flex: 1; text-align: right; padding-right: 6px; color: var(--muted); }
+.score output.noted { font-style: italic; }
+.score output.noted::after { content: '*'; }
+.pts {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 10px;
+  font-size: 11px;
+  line-height: 20px;
+  text-align: center;
+}
+.pts.zero { color: #aaa4b0; }
+.pts.hit { background: var(--red); color: #fff; font-weight: bold; }
+.pts.pending { color: var(--red); font-weight: bold; box-shadow: inset 0 0 0 1px var(--red); }
+
+.score tfoot > tr > * { border-bottom: 0; }
+.score tr.total > * { border-top: 1px solid var(--rule); height: 38px; }
+.score tr.total th { font-weight: bold; }
+.score tr.total td { text-align: right; padding-right: 30px; font-size: 18px; font-weight: bold; }
+.score tr.total td.partial::after { content: '?'; margin-left: 2px; font-size: 12px; color: var(--red); vertical-align: super; }
+.score tr.risk td { text-align: right; padding-right: 30px; color: var(--muted); }
+.score tr.risk td.mid { color: var(--red); }
+.score tr.risk td.high { color: var(--red); font-weight: bold; }
+.score tr.extra > * { border-top: 1px solid var(--rule); }
+
+.score-ref { margin-top: 14px; }
+.score-ref summary { cursor: pointer; font-weight: bold; padding: 4px 0; width: fit-content; }
+.score-ref .score-scroll { margin-top: 8px; }
+.score-ref td { text-align: center; min-width: 70px; font-size: 12px; }
+.score-ref th { font-size: 12px; min-width: 150px; }
+.score-ref thead th { min-width: 0; }
+.score-ref th.age { padding-left: 22px; color: var(--muted); }
+.score-ref ul { margin: 10px 0 0; padding-left: 18px; max-width: 900px; }
+.score-ref li + li { margin-top: 4px; }
+
 .tip {
   position: fixed;
   z-index: 10;
@@ -262,6 +354,41 @@ dialog .fields { display: grid; grid-template-columns: 1fr 1fr 1.2fr; gap: 10px;
 dialog .fields label { display: grid; gap: 3px; font-size: 11px; color: var(--muted); }
 dialog .fields input, dialog .fields select { width: 100%; font-size: 14px; color: var(--ink); }
 #time-preview { min-height: 34px; }
+dialog .choice { display: flex; gap: 8px; align-items: flex-start; margin-top: 12px; cursor: pointer; }
+dialog .choice input { min-height: 0; padding: 0; margin: 3px 0 0; }
+dialog .choice span { color: var(--muted); font-size: 12px; }
+dialog .choice b { display: block; color: var(--ink); font-size: 13px; }
+#restore-patient { display: block; width: calc(100% - 22px); margin: 6px 0 0 22px; }
+#restore-summary { min-height: 34px; }
+#restore-choose { display: block; margin: 6px 0 0 22px; }
+
+/* Choosing patients: as they are now on the left, in the backup on the right. The side
+   in use is green; a side left out is red. */
+#resolve-dialog { max-width: min(900px, calc(100vw - 24px)); width: 900px; }
+.resolve-tools { align-items: center; margin-top: 8px !important; }
+.resolve-tools .help { margin: 0 auto 0 0; }
+.resolve-head, .pair, .pair .lines { display: grid; grid-template-columns: 1fr 1fr; gap: 0 8px; }
+.resolve-head { margin-top: 10px; padding: 0 9px 4px; font-weight: bold; border-bottom: 1px solid var(--rule); }
+.resolve-head span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#resolve-list { max-height: 60vh; overflow-y: auto; }
+.pair { padding: 6px 0; border-bottom: 1px solid var(--grid); }
+.pair .side { display: flex; gap: 8px; align-items: flex-start; padding: 5px 8px; border: 1px solid transparent; border-radius: 3px; cursor: pointer; }
+.pair .side input { min-height: 0; padding: 0; margin: 3px 0 0; }
+.pair .side small { display: block; color: var(--muted); font-size: 11px; }
+.pair .side.empty { color: var(--muted); font-style: italic; cursor: default; }
+.pair.same { color: var(--muted); }
+.pair[data-pick="now"] .side.now, .pair[data-pick="backup"] .side.backup,
+.pair[data-pick="now"] .cell.now, .pair[data-pick="backup"] .cell.backup { background: #e8f4e5; border-color: #b9dbb1; }
+.pair[data-pick="now"] .side.backup:not(.empty), .pair[data-pick="backup"] .side.now:not(.empty), .pair[data-pick="none"] .side:not(.empty),
+.pair[data-pick="now"] .cell.backup, .pair[data-pick="backup"] .cell.now { background: #fbeaea; border-color: #efc4c4; }
+.pair[data-pick="none"] .side b,
+.pair[data-pick="now"] .cell.backup b, .pair[data-pick="backup"] .cell.now b { text-decoration: line-through; }
+.pair .diff { grid-column: 1 / -1; margin: 4px 8px 0; font-size: 12px; }
+.pair .diff summary { cursor: pointer; color: var(--muted); }
+.pair .lines { gap: 2px 8px; margin-top: 4px; max-height: 240px; overflow-y: auto; }
+.pair .cell { padding: 2px 8px; border: 1px solid transparent; border-radius: 2px; }
+.pair .cell span { display: block; color: var(--muted); font-size: 11px; }
+.pair .more { grid-column: 1 / -1; color: var(--muted); }
 
 @media (max-width: 900px) {
   main { grid-template-columns: minmax(0, 1fr); padding: 16px 16px 32px; }
@@ -272,6 +399,12 @@ dialog .fields input, dialog .fields select { width: 100%; font-size: 14px; colo
   #cell-time { width: auto; }
   .grid { scroll-padding-left: 104px; }
   .grid .corner { width: 100px; }
+  .days tbody th, .days tfoot th, .days .corner { min-width: 130px; white-space: normal; }
+}
+
+/* below 16px iOS zooms the page on focus */
+@media (pointer: coarse) {
+  .score input[type="text"] { font-size: 16px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -282,7 +415,7 @@ dialog .fields input, dialog .fields select { width: 100%; font-size: 14px; colo
 @page { size: A4 landscape; margin: 10mm; }
 @media print {
   body { background: none; }
-  .bar, .warning, .identity, .entry, .result .head, .tip, .toast, dialog { display: none !important; }
+  .bar, .warning, .identity, .entry, .score, .result .head, .tip, .toast, dialog { display: none !important; }
   main { display: block; max-width: none; padding: 0; }
   .sheet-scroll { overflow: visible; border: 0; }
   .sheet { width: auto; }

@@ -21,9 +21,12 @@ const Model = (() => {
   const MIN_TEMP = 25; // outside MIN-MAX is treated as a typing mistake
   const MAX_TEMP = 45;
 
-  const START_DAYS = 7;
+  // Scores kept per ward day, by the patient field that holds them: p.pelod[date][key].
+  const DAILY = { pelod: Pelod, candida: Candida };
+  const STORES = Object.keys(DAILY);
+
   const MAX_DAYS = 120;
-  const FIELDS = ['nama', 'ruangan', 'rm', 'start', 'dayCount', 'step'];
+  const FIELDS = ['nama', 'ruangan', 'rm', 'lahir', 'start', 'dayCount', 'step'];
 
   // Follow the browser's number format so copy/paste with Excel round-trips.
   const DECIMAL = (1.5).toLocaleString().includes(',') ? ',' : '.';
@@ -109,6 +112,20 @@ const Model = (() => {
   const wardDate = (key) => dateOf(toKey(toMinutes(key) - DAY_START));
   const dayStart = (date) => toMinutes(date + 'T00:00') + DAY_START;
 
+  // Completed months from birth to `date`, or null when unknown or not yet born.
+  function ageInMonths(birth, date) {
+    if (!isDate(birth ?? '') || date < birth) return null;
+    const [y1, m1, d1] = birth.split('-').map(Number);
+    const [y2, m2, d2] = date.split('-').map(Number);
+    return (y2 - y1) * 12 + (m2 - m1) - (d2 < d1 ? 1 : 0);
+  }
+
+  function ageText(months) {
+    if (months < 24) return `${months} bln`;
+    const y = Math.floor(months / 12);
+    return months % 12 ? `${y} thn ${months % 12} bln` : `${y} thn`;
+  }
+
   function currentWardDay(now = new Date()) {
     const t = new Date(now.getTime() - DAY_START * 60000);
     return `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`;
@@ -139,11 +156,14 @@ const Model = (() => {
       nama: '',
       ruangan: '',
       rm: '',
+      lahir: '', // date of birth, for the age limits of PELOD-2
       start: currentWardDay(),
-      dayCount: START_DAYS,
+      dayCount: 1, // one row, today: no rows past the day the patient is added
       step: STEPS[0],
       extra: [], // added times that are not standard columns
       readings: {}, // key -> cell text
+      pelod: {}, // ward date -> { variable -> text }, see pelod.js
+      candida: {}, // the same for the Candida score, see candida.js
     };
   }
 
@@ -167,6 +187,18 @@ const Model = (() => {
     const value = canonical(raw);
     if (value) p.readings[key] = value;
     else delete p.readings[key];
+  }
+
+  // One variable of a daily score (`store`: 'pelod' or 'candida') on one ward day. An empty
+  // day is dropped.
+  function putDaily(p, store, date, field, raw) {
+    const day = { ...p[store][date] };
+    const value = DAILY[store].canonical(field, raw);
+    if (value) day[field] = value;
+    else delete day[field];
+    DAILY[store].tidy?.(day);
+    if (Object.keys(day).length) p[store][date] = day;
+    else delete p[store][date];
   }
 
   function standardTimes(step) {
@@ -205,20 +237,25 @@ const Model = (() => {
     return p.extra.filter((t) => !used.has(t) && !standard.has(t));
   }
 
-  // Grow the date range and the columns so that every reading has a lasting cell.
+  // Grow the date range and the columns so that every reading, and every day with score
+  // values, has a lasting cell.
   function normalise(p) {
+    const cover = (date) => {
+      const r = daysBetween(p.start, date);
+      if (r < 0) {
+        p.start = addDays(p.start, r);
+        p.dayCount -= r;
+      } else if (r >= p.dayCount) p.dayCount = r + 1;
+    };
     const known = new Set([...standardTimes(p.step), ...p.extra]);
     for (const key of Object.keys(p.readings)) {
       if (!known.has(timeOf(key))) {
         known.add(timeOf(key));
         p.extra.push(timeOf(key));
       }
-      const r = daysBetween(p.start, wardDate(key));
-      if (r < 0) {
-        p.start = addDays(p.start, r);
-        p.dayCount -= r;
-      } else if (r >= p.dayCount) p.dayCount = r + 1;
+      cover(wardDate(key));
     }
+    for (const store of STORES) for (const date of Object.keys(p[store])) cover(date);
     return p;
   }
 
@@ -241,7 +278,23 @@ const Model = (() => {
     const moved = {};
     for (const [key, raw] of Object.entries(p.readings)) moved[`${addDays(dateOf(key), n)}T${timeOf(key)}`] = raw;
     p.readings = moved;
+    for (const store of STORES) {
+      const days = {};
+      for (const [date, day] of Object.entries(p[store])) days[addDays(date, n)] = day;
+      p[store] = days;
+    }
     p.start = newStart;
+  }
+
+  // True while a patient has no readings and no score values.
+  const isEmpty = (p) => !Object.keys(p.readings).length && STORES.every((store) => !Object.keys(p[store]).length);
+
+  // A new patient's table runs from the start date up to today, never past it. Once there
+  // is data, a new start date moves every row instead, readings and scores along with it.
+  function setStart(p, newStart) {
+    if (!isEmpty(p)) return shiftDates(p, newStart);
+    p.start = newStart;
+    p.dayCount = Math.min(Math.max(daysBetween(newStart, currentWardDay()) + 1, 1), MAX_DAYS);
   }
 
   function addDayBefore(p) {
@@ -251,6 +304,7 @@ const Model = (() => {
 
   function clearDay(p, date) {
     for (const key of Object.keys(p.readings)) if (wardDate(key) === date) delete p.readings[key];
+    for (const store of STORES) delete p[store][date];
   }
 
   function removeFirstDay(p) {
@@ -292,6 +346,7 @@ const Model = (() => {
       nama: text(p?.nama),
       ruangan: text(p?.ruangan),
       rm: text(p?.rm),
+      lahir: isDate(text(p?.lahir)) ? p.lahir : '',
       start: isDate(text(p?.start)) ? p.start : base.start,
       dayCount: Number.isInteger(p?.dayCount) && p.dayCount > 0 ? Math.min(p.dayCount, MAX_DAYS) : base.dayCount,
       step: STEPS.includes(p?.step) ? p.step : base.step,
@@ -306,6 +361,13 @@ const Model = (() => {
       });
     } else {
       for (const [key, raw] of Object.entries(p?.readings ?? {})) if (isKey(key)) put(out, key, text(raw));
+    }
+    for (const store of STORES) {
+      const days = p?.[store] && typeof p[store] === 'object' ? p[store] : {};
+      for (const [date, day] of Object.entries(days)) {
+        if (!isDate(date) || !day || typeof day !== 'object') continue;
+        for (const field of DAILY[store].STORED) putDaily(out, store, date, field, text(day[field]));
+      }
     }
     return normalise(out);
   }
@@ -324,6 +386,16 @@ const Model = (() => {
       if (mine.readings[key] === undefined) delete out.readings[key];
       else out.readings[key] = mine.readings[key];
     }
+    // Score values merge the same way, one variable on one day at a time.
+    for (const store of STORES) {
+      for (const date of new Set([...Object.keys(base[store]), ...Object.keys(mine[store])])) {
+        const was = base[store][date] ?? {};
+        const now = mine[store][date] ?? {};
+        for (const field of new Set([...Object.keys(was), ...Object.keys(now)])) {
+          if (now[field] !== was[field]) putDaily(out, store, date, field, now[field] ?? '');
+        }
+      }
+    }
     return normalise(out);
   }
 
@@ -332,7 +404,8 @@ const Model = (() => {
     parseTemp, formatTemp, canonical, display,
     isDate, addDays, formatDate, toMinutes, toKey, timeOf, dateOf, hhmm, isNextDay, dayStart, wardDate, currentWardDay,
     parseTime, timeSeries, pad, clone,
-    newPatient, byRoom, keyAt, put, sheet, standardTimes, emptyExtras, normalise, setStep, addTimes, removeEmptyTimes, shiftDates, addDayBefore, removeFirstDay, removeLastDay,
+    DAILY, ageInMonths, ageText,
+    newPatient, byRoom, keyAt, put, putDaily, sheet, standardTimes, emptyExtras, normalise, setStep, addTimes, removeEmptyTimes, shiftDates, setStart, addDayBefore, removeFirstDay, removeLastDay,
     readings, badCells, cleanPatient, merge,
   };
 })();

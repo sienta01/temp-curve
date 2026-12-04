@@ -40,8 +40,9 @@
       <label>Nama <input id="nama" type="text" autocomplete="off"></label>
       <label>Ruangan <input id="ruangan" type="text" autocomplete="off"></label>
       <label>No RM <input id="rm" type="text" autocomplete="off"></label>
+      <label>Tanggal lahir <input id="lahir" type="date"></label>
       <label>Tanggal mulai <input id="start" type="date" required aria-describedby="start-help"></label>
-      <p id="start-help" class="help">Mengganti tanggal ini menggeser semua baris di tabel.</p>
+      <p id="start-help" class="help">Pasien baru: baris dibuat dari tanggal ini sampai hari ini. Setelah ada data, mengganti tanggal ini menggeser semua baris di tabel.</p>
     </section>
 
     <section class="entry" aria-labelledby="h-entry">
@@ -105,6 +106,64 @@
         <div class="sheet" id="sheet"></div>
       </div>
     </section>
+
+    <section class="score" aria-labelledby="h-pelod">
+      <div class="head">
+        <h2 id="h-pelod">Skor PELOD-2</h2>
+      </div>
+      <p id="pelod-notice" class="warning" hidden></p>
+      <div class="score-scroll" id="pelod"></div>
+      <p class="help">
+        Isi nilai terburuk dalam 24 jam; yang tidak diperiksa dianggap normal. Kreatinin dalam <b>mg/dL</b>.
+        Leukosit dan trombosit dalam ×10⁹/L, sama dengan ×10³/µL: trombosit 150.000/µL ditulis <b>150</b>.
+        Prokalsitonin dalam ng/mL, tidak termasuk skor; nilai ≥ 0,05 ditandai ↑.
+        Hari terbaru di kiri.
+        <kbd>Enter</kbd> pindah ke bawah, <kbd>Tab</kbd> ke hari sebelumnya.
+      </p>
+      <details class="score-ref">
+        <summary>Tabel poin dan keterangan</summary>
+        <div class="score-scroll"><table id="pelod-reference"></table></div>
+        <ul class="help">
+          <li>Variabel yang tidak diperiksa dianggap normal. Bila diperiksa lebih dari sekali dalam 24 jam, gunakan nilai terburuk.</li>
+          <li>GCS: gunakan nilai terendah. Pada pasien yang disedasi, gunakan perkiraan GCS sebelum sedasi.
+            Pupil dikatakan tidak bereaksi bila &gt; 3 mm; jangan dinilai setelah dilatasi pupil iatrogenik.</li>
+          <li>MAP dihitung dari tekanan darah: (sistolik + 2 × diastolik) / 3, dibulatkan ke mmHg terdekat.
+            Isi pasangan sistolik dan diastolik dengan MAP terendah hari itu. Jangan dinilai saat anak menangis
+            atau agitasi iatrogenik.</li>
+          <li>PaO₂ hanya dari darah arteri. PaO₂/FiO₂ dianggap normal pada anak dengan penyakit jantung sianotik:
+            kosongkan PaO₂. PaCO₂ boleh dari darah arteri, kapiler, atau vena.
+            Ventilasi dengan sungkup tidak dianggap ventilasi invasif.</li>
+          <li>Kreatinin: batas asli dalam µmol/L dibagi 88,4 lalu dibulatkan dua desimal.</li>
+          <li>Prediksi mortalitas = 1 / (1 + e<sup>−x</sup>), dengan x = −6,61 + 0,47 × skor PELOD-2
+            (Leteurtre dkk., Crit Care Med 2013).</li>
+        </ul>
+      </details>
+    </section>
+
+    <section class="score" aria-labelledby="h-candida">
+      <div class="head">
+        <h2 id="h-candida">Candida score</h2>
+      </div>
+      <p id="candida-notice" class="warning" hidden></p>
+      <div class="score-scroll" id="candida"></div>
+      <p class="help">
+        Centang faktor yang ada pada hari itu. Hari tanpa centang berarti skor 0, risiko rendah.
+        Hari terbaru di kiri.
+      </p>
+      <details class="score-ref">
+        <summary>Interpretasi dan keterangan</summary>
+        <ul class="help">
+          <li><b>0–2: risiko rendah.</b> Kandidiasis invasif sangat tidak mungkin; antijamur empiris umumnya tidak dianjurkan.</li>
+          <li><b>3: risiko sedang–tinggi.</b> Batas asli &gt; 2,5. Nilai prediksi negatif tinggi (sekitar 98%),
+            nilai prediksi positif sedang (sekitar 16%).</li>
+          <li><b>4–5: risiko tinggi.</b> Kejadian kandidiasis invasif terbukti meningkat tajam; pertimbangkan antijamur
+            empiris (misalnya ekinokandin) pada pasien yang memburuk.</li>
+          <li>Bobot asli dari regresi logistik dibulatkan menjadi bilangan bulat: sepsis berat atau syok septik 2,
+            nutrisi parenteral total 1, operasi saat masuk ICU 1, kolonisasi Candida multifokal 1.</li>
+          <li>León dkk., Crit Care Med 2006. Dikembangkan pada pasien ICU dewasa tanpa neutropenia.</li>
+        </ul>
+      </details>
+    </section>
   </main>
 
   <div id="tip" class="tip" hidden><b></b><span></span></div>
@@ -142,8 +201,58 @@
     </form>
   </dialog>
 
+  <dialog id="restore-dialog" aria-labelledby="h-restore">
+    <form method="dialog" id="restore-form">
+      <h2 id="h-restore">Pulihkan dari cadangan</h2>
+      <p id="restore-name" class="help"></p>
+      <label class="choice">
+        <input type="radio" name="restore-mode" id="restore-fill" checked>
+        <span><b>Lengkapi semua pasien</b>
+          Pasien dan data yang tidak ada ditambahkan. Data yang sudah ada tidak diubah.</span>
+      </label>
+      <label class="choice">
+        <input type="radio" name="restore-mode" id="restore-replace">
+        <span><b>Kembalikan satu pasien</b>
+          Semua data pasien ini diganti dengan isi cadangan, termasuk nilai yang diubah sesudahnya.</span>
+      </label>
+      <select id="restore-patient" aria-label="Pasien yang dikembalikan"></select>
+      <label class="choice">
+        <input type="radio" name="restore-mode" id="restore-all">
+        <span><b>Kembalikan semua pasien</b>
+          Semua pasien di cadangan diganti dengan isinya, termasuk nilai yang diubah sesudahnya.</span>
+      </label>
+      <button type="button" id="restore-choose">Pilih pasien…</button>
+      <p id="restore-summary" class="help" aria-live="polite"></p>
+      <div class="tools">
+        <button value="no">Batal</button>
+        <button value="yes" id="restore-ok" class="primary">Pulihkan</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="resolve-dialog" aria-labelledby="h-resolve">
+    <form method="dialog">
+      <h2 id="h-resolve">Pilih pasien</h2>
+      <p class="help">Centang versi yang dipakai. Pasien yang tidak dicentang di kedua sisi dihapus atau tidak ditambahkan.</p>
+      <div class="tools resolve-tools">
+        <span id="resolve-count" class="help"></span>
+        <button type="button" id="resolve-now">Semua sekarang</button>
+        <button type="button" id="resolve-backup">Semua cadangan</button>
+      </div>
+      <div class="resolve-head"><span>Sekarang</span><span id="resolve-file">Cadangan</span></div>
+      <div id="resolve-list"></div>
+      <div class="tools">
+        <button value="back">Kembali</button>
+        <button value="done" class="primary">Selesai</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="js/pelod.js"></script>
+  <script src="js/candida.js"></script>
   <script src="js/model.js"></script>
   <script src="js/grid.js"></script>
+  <script src="js/score-table.js"></script>
   <script src="js/chart.js"></script>
   <script src="js/store.js"></script>
   <script src="js/app.js"></script>
